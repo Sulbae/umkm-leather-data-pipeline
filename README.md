@@ -1,1 +1,1 @@
-# mini-project-data-pipeline
+# shoes-leather-data-pipeline
