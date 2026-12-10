@@ -1,4 +1,4 @@
-name: Test Step 1 - 2: Cleaning & Load to DB
+name: Test Step 1, 2 - Cleaning & Load to DB
 
 on:
   workflow_dispatch:
