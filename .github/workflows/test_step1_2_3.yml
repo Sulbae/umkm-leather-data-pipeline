@@ -1,1 +1,44 @@
+name: Test Step 1, 2, 3 - Build Data Mart & Load to BigQuery
 
+on:
+  workflow_dispatch:
+
+jobs:
+  test-extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Step 1 Extract
+        env:
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+        run: python src/step1_extract_from_drive.py
+
+      - name: Verify staging_raw output
+        run: |
+          ls -la staging_raw
+          head -n 5 staging_raw/extracted_products.csv
+          head -n 5 staging_raw/extracted_transactions.csv
+
+      - name: Run Step 2 Clean and Load to Supabase
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: python src/step2_clean_to_supabase.py
+
+      - name: Run Step 3 Build Mart and Load to BigQuery
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_BQ_DATASET: ${{ secrets.GCP_BQ_DATASET }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+        run: python src/step3_build_mart_and_load_bq.py
