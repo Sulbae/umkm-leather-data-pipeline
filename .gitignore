@@ -1,0 +1,28 @@
+# Folder hasil ekstraksi sementara dari Google Drive
+staging_raw/
+generated_data/
+data_output/
+data_batch_1/
+data_batch_2_incremental/
+
+# File kredensial & environment lokal
+.env
+.env.*
+*.json
+!package.json
+!tsconfig.json
+
+# Python cache & virtual environment
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# IDE & sistem operasi
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
