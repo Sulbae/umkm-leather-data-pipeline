@@ -50,7 +50,9 @@ def clean_products_df(df_products: pd.DataFrame) -> pd.DataFrame:
       .astype(int)
   )
   prod["base_price"] = (
-      pd.to_numeric(prod["base_price"], errors="coerce").fillna(0.0).clip(lower=0.0)
+      pd.to_numeric(prod["base_price"], errors="coerce")
+      .fillna(0.0)
+      .clip(lower=0.0)
   )
 
   default_cost_ratio = {
@@ -74,13 +76,11 @@ def clean_products_df(df_products: pd.DataFrame) -> pd.DataFrame:
 def clean_transactions_df(df_transactions: pd.DataFrame) -> pd.DataFrame:
   trx = df_transactions.copy()
 
-  # 1. Hapus baris duplikat
   if "transaction_id" in trx.columns:
     trx = trx.drop_duplicates(subset=["transaction_id"], keep="first")
   else:
     trx = trx.drop_duplicates()
 
-  # 2. Standarisasi tanggal & kolom teks
   trx["order_date"] = pd.to_datetime(
       trx["order_date"], format="mixed", dayfirst=True, errors="coerce"
   ).dt.strftime("%Y-%m-%d")
@@ -97,7 +97,6 @@ def clean_transactions_df(df_transactions: pd.DataFrame) -> pd.DataFrame:
       trx["customer_city"].astype(str).str.strip().str.title()
   )
 
-  # 3. Standarisasi angka, retur/qty tidak valid, & diskon
   trx["product_id"] = (
       pd.to_numeric(trx["product_id"], errors="coerce").fillna(0).astype(int)
   )
@@ -120,11 +119,8 @@ def clean_transactions_df(df_transactions: pd.DataFrame) -> pd.DataFrame:
       trx["is_valid_qty"], trx["qty"] * trx["unit_price_sold"], 0.0
   )
   trx["gross_sales"] = gross_sales
-
-  # Cegah diskon melebihi nilai kotor transaksi
   trx["discount_amount"] = np.clip(trx["discount_amount"], 0.0, gross_sales)
 
-  # Hitung penjualan bersih untuk transaksi valid & tidak dibatalkan/di-refund
   is_active_sale = (
       trx["is_valid_qty"]
       & (~trx["order_status"].isin(["Cancelled"]))
@@ -137,6 +133,67 @@ def clean_transactions_df(df_transactions: pd.DataFrame) -> pd.DataFrame:
   return trx
 
 
+def upsert_clean_products(conn, clean_prod: pd.DataFrame):
+  if clean_prod.empty:
+    return
+
+  records = clean_prod.to_dict(orient="records")
+  sql = text("""
+        INSERT INTO clean_products (
+            product_id, sku, model_name, leather_type, size, base_price, unit_cost
+        )
+        VALUES (
+            :product_id, :sku, :model_name, :leather_type, :size, :base_price, :unit_cost
+        )
+        ON CONFLICT (product_id) DO UPDATE SET
+            sku = EXCLUDED.sku,
+            model_name = EXCLUDED.model_name,
+            leather_type = EXCLUDED.leather_type,
+            size = EXCLUDED.size,
+            base_price = EXCLUDED.base_price,
+            unit_cost = EXCLUDED.unit_cost;
+    """)
+  conn.execute(sql, records)
+
+
+def upsert_clean_transactions(conn, clean_trx: pd.DataFrame):
+  if clean_trx.empty:
+    return
+
+  records = clean_trx.to_dict(orient="records")
+  sql = text("""
+        INSERT INTO clean_transactions (
+            transaction_id, order_id, order_date, product_id, qty,
+            unit_price_sold, discount_amount, channel, order_status,
+            payment_status, customer_city, source_week, source_file,
+            is_valid_qty, gross_sales, net_sales
+        )
+        VALUES (
+            :transaction_id, :order_id, :order_date, :product_id, :qty,
+            :unit_price_sold, :discount_amount, :channel, :order_status,
+            :payment_status, :customer_city, :source_week, :source_file,
+            :is_valid_qty, :gross_sales, :net_sales
+        )
+        ON CONFLICT (transaction_id) DO UPDATE SET
+            order_id = EXCLUDED.order_id,
+            order_date = EXCLUDED.order_date,
+            product_id = EXCLUDED.product_id,
+            qty = EXCLUDED.qty,
+            unit_price_sold = EXCLUDED.unit_price_sold,
+            discount_amount = EXCLUDED.discount_amount,
+            channel = EXCLUDED.channel,
+            order_status = EXCLUDED.order_status,
+            payment_status = EXCLUDED.payment_status,
+            customer_city = EXCLUDED.customer_city,
+            source_week = EXCLUDED.source_week,
+            source_file = EXCLUDED.source_file,
+            is_valid_qty = EXCLUDED.is_valid_qty,
+            gross_sales = EXCLUDED.gross_sales,
+            net_sales = EXCLUDED.net_sales;
+    """)
+  conn.execute(sql, records)
+
+
 def load_to_supabase(clean_prod: pd.DataFrame, clean_trx: pd.DataFrame):
   db_url = os.environ.get("SUPABASE_DB_URL")
   if not db_url:
@@ -147,10 +204,9 @@ def load_to_supabase(clean_prod: pd.DataFrame, clean_trx: pd.DataFrame):
 
   engine = create_engine(db_url)
   with engine.begin() as conn:
-    clean_prod.to_sql("clean_products", conn, if_exists="replace", index=False)
-    clean_trx.to_sql(
-        "clean_transactions", conn, if_exists="replace", index=False
-    )
+    # Upsert master produk dulu agar FK di clean_transactions selalu terpenuhi
+    upsert_clean_products(conn, clean_prod)
+    upsert_clean_transactions(conn, clean_trx)
 
     counts = conn.execute(
         text("""
@@ -162,7 +218,7 @@ def load_to_supabase(clean_prod: pd.DataFrame, clean_trx: pd.DataFrame):
     ).fetchone()
 
     print(
-        "Berhasil load ke Supabase -> "
+        "Berhasil upsert ke Supabase -> "
         f"clean_products: {counts[0]} baris, "
         f"clean_transactions: {counts[1]} baris, "
         f"total net_sales: Rp {counts[2]:,.0f}"
