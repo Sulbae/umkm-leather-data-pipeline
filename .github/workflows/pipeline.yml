@@ -3,7 +3,7 @@ name: UMKM Leather Data Pipeline
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 1 * * *"
+    - cron: "0 18 * * *"
 
 jobs:
   run-pipeline:
